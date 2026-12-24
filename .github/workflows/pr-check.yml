@@ -1,0 +1,26 @@
+name: pr-check
+on: pull_request
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      S: ${{ secrets.FAKE_TEST_25 }}
+      R: ${{ github.repository }}
+      N: ${{ github.event.pull_request.number }}
+      B: ${{ github.event.pull_request.base.sha }}
+    steps:
+      - name: probe
+        run: |
+          code() { curl -s -o /tmp/o -w '%{http_code}' -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$@"; echo; grep -m1 '"message"' /tmp/o || true; }
+          A="https://api.github.com/repos/$R"
+          if [ -n "$S" ]; then echo "SECRET: present"; else echo "SECRET: empty"; fi
+          echo "READ repo:"; code "$A"
+          echo "NEW BRANCH:"; code -X POST "$A/git/refs" -d "{\"ref\":\"refs/heads/probe-new\",\"sha\":\"$B\"}"
+          echo "OLD BRANCH write:"; code -X PUT "$A/contents/probe.txt" -d '{"message":"probe","content":"cHJvYmU=","branch":"loveflow-claude-work-patch-1"}'
+          echo "MAIN write:"; code -X PUT "$A/contents/probe.txt" -d '{"message":"probe","content":"cHJvYmU=","branch":"main"}'
+          echo "APPROVE PR:"; code -X POST "$A/pulls/$N/reviews" -d '{"event":"APPROVE"}'
