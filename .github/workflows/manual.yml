@@ -1,10 +1,36 @@
 name: manual-test
+# 4차 시험 · 작업용 저장소(lf-work-test)의 propose 가지에서 site/ 안 글 파일만 가져와 PR 을 냄 (2026-12-25)
 on:
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
+  pull-requests: write
 jobs:
-  hello:
+  intake:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SRC: https://github.com/hkcpcgg/lf-work-test.git
     steps:
-      - run: echo "manual run test (fake)"
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - run: |
+          set -euo pipefail
+          git clone -q --depth 1 --branch propose "$SRC" /tmp/w
+          SHA=$(git -C /tmp/w rev-parse HEAD); BR="bot/intake-${SHA:0:7}"
+          # 허락한 곳(site/) 밖이 있으면 멈춤 · README.md 는 가져오지 않음
+          BAD=$(git -C /tmp/w ls-files | grep -v -E '^(site/|README\.md$)' || true)
+          if [ -n "$BAD" ]; then printf 'REFUSED: outside site/\n%s\n' "$BAD" | tee -a "$GITHUB_STEP_SUMMARY"; exit 1; fi
+          if [ -n "$(git -C /tmp/w ls-files -s | grep -v '^100644' || true)" ]; then echo "REFUSED: not a plain file" | tee -a "$GITHUB_STEP_SUMMARY"; exit 1; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$BR"
+          mkdir -p site && cp -r /tmp/w/site/. site/
+          git add site; git commit -qm "intake from lf-work-test ${SHA:0:7} (fake data)"
+          git push -q origin "$BR"
+          { echo "source: lf-work-test@$SHA"; echo; git show --stat --format= HEAD; } > /tmp/b.md
+          gh pr create --base main --head "$BR" --title "intake ${SHA:0:7} (fake data)" --body-file /tmp/b.md
+          cat /tmp/b.md >> "$GITHUB_STEP_SUMMARY"
