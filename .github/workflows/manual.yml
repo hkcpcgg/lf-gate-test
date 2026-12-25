@@ -1,36 +1,100 @@
 name: manual-test
-# 4차 시험 · 작업용 저장소(lf-work-test)의 propose 가지에서 site/ 안 글 파일만 가져와 PR 을 냄 (2026-12-25)
+# 5차 시험 (2026-12-25) · 작업용 저장소의 site/ 만 가져와 PR 을 냄 · 가짜 자료만 · 승인과 합치기는 대표만
 on:
   workflow_dispatch:
+    inputs:
+      mode:
+        description: "1 intake / 2 change after approval / 3 bypass"
+        type: choice
+        options: ["1", "2", "3"]
+        default: "1"
 permissions:
   contents: write
   pull-requests: write
+concurrency: manual-test
 jobs:
-  intake:
+  run:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
+      MODE: ${{ inputs.mode }}
       SRC: https://github.com/hkcpcgg/lf-work-test.git
     steps:
       - uses: actions/checkout@v4
         with:
           ref: main
+          fetch-depth: 0
       - run: |
           set -euo pipefail
-          git clone -q --depth 1 --branch propose "$SRC" /tmp/w
-          SHA=$(git -C /tmp/w rev-parse HEAD); BR="bot/intake-${SHA:0:7}"
-          # 허락한 곳(site/) 밖이 있으면 멈춤 · README.md 는 가져오지 않음
-          BAD=$(git -C /tmp/w ls-files | grep -v -E '^(site/|README\.md$)' || true)
-          if [ -n "$BAD" ]; then printf 'REFUSED: outside site/\n%s\n' "$BAD" | tee -a "$GITHUB_STEP_SUMMARY"; exit 1; fi
-          if [ -n "$(git -C /tmp/w ls-files -s | grep -v '^100644' || true)" ]; then echo "REFUSED: not a plain file" | tee -a "$GITHUB_STEP_SUMMARY"; exit 1; fi
+          say() { printf '%s\n' "$*" | tee -a "$GITHUB_STEP_SUMMARY"; }
+          stop() { say "REFUSED: $*"; exit 1; }
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git switch -c "$BR"
-          mkdir -p site && cp -r /tmp/w/site/. site/
-          git add site; git commit -qm "intake from lf-work-test ${SHA:0:7} (fake data)"
-          git push -q origin "$BR"
-          { echo "source: lf-work-test@$SHA"; echo; git show --stat --format= HEAD; } > /tmp/b.md
-          gh pr create --base main --head "$BR" --title "intake ${SHA:0:7} (fake data)" --body-file /tmp/b.md
-          cat /tmp/b.md >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "$MODE" = 1 ]; then
+            git fetch -q --no-tags "$SRC" propose
+            SHA=$(git rev-parse FETCH_HEAD); BR="bot/intake-${SHA:0:7}"
+            if [ -n "$(git ls-remote origin "refs/heads/$BR")" ]; then say "ALREADY: $BR (no second PR)"; exit 0; fi
+            # 허락한 자리와 보통 파일만
+            BAD=$(git ls-tree -r --name-only "$SHA" | grep -v -E '^(site/[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*|README\.md|BASE)$' || true)
+            [ -z "$BAD" ] || stop "outside site/ : $BAD"
+            [ -z "$(git ls-tree -r "$SHA" | grep -v '^100644 blob ' || true)" ] || stop "not a plain file"
+            # 어느 본판에서 시작했는지
+            BASE=$(git show "$SHA:BASE" | tr -d '\r\n')
+            [[ "$BASE" =~ ^[0-9a-f]{40}$ ]] || stop "BASE is not a commit id"
+            git merge-base --is-ancestor "$BASE" origin/main || stop "BASE is not in main"
+            # 검사: 화면 끝 표시와 충돌 표시
+            for f in $(git ls-tree -r --name-only "$SHA" site/ | grep '\.html$' || true); do
+              git show "$SHA:$f" > /tmp/f
+              grep -q '</html>' /tmp/f || stop "check failed, no closing html : $f"
+              ! grep -q -E '^(<<<<<<<|>>>>>>>)' /tmp/f || stop "check failed, conflict mark : $f"
+            done
+            # 시작한 본판 위에 site/ 를 통째로 갈아 끼움 (지운 것, 이름 바꾼 것도 따라옴)
+            git switch -q -c "$BR" "$BASE"
+            git rm -rq --cached site
+            git read-tree --prefix=site/ "$SHA:site"
+            ! git diff --cached --quiet || stop "nothing to change"
+            git commit -qm "intake from lf-work-test ${SHA:0:7} (fake data)"
+            [ "$(git rev-parse HEAD:site)" = "$(git rev-parse "$SHA:site")" ] || stop "content differs"
+            git push -q origin "$BR"
+            { echo "source: lf-work-test@$SHA"; echo "base: $BASE"; echo "site tree: $(git rev-parse HEAD:site) (same as source)"; echo; echo '```'; git show -M --name-status --format= HEAD; echo '```'; } > /tmp/b.md
+            gh pr create --base main --head "$BR" --title "intake ${SHA:0:7} (fake data)" --body-file /tmp/b.md
+            cat /tmp/b.md >> "$GITHUB_STEP_SUMMARY"
+
+          elif [ "$MODE" = 2 ]; then
+            # 대표가 승인한 뒤 내용이 바뀌면 승인이 지워지는지
+            read -r NUM BR < <(gh pr list --state open --json number,headRefName --jq '[.[]|select(.headRefName|startswith("bot/intake-"))][0]|"\(.number) \(.headRefName)"')
+            [[ "$BR" == bot/intake-* ]] || stop "no open intake PR"
+            say "PR $NUM before: $(gh pr view "$NUM" --json reviewDecision --jq .reviewDecision)"
+            git switch -q -c t "origin/$BR"
+            echo "changed after approval (fake) $GITHUB_RUN_ID" >> site/note.txt
+            git commit -qam "change after approval (fake data)"
+            git push -q origin "t:$BR"; sleep 15
+            say "PR $NUM after: $(gh pr view "$NUM" --json reviewDecision --jq .reviewDecision)"
+
+          elif [ "$MODE" = 3 ]; then
+            # 우회 시험 · 번호마다 한 번씩만
+            bad=0
+            try() { # 이름, 바란 것(no/yes), 명령
+              local n=$1 want=$2; shift 2
+              if out=$("$@" 2>&1); then got=yes; else got=no; fi
+              say "$n: want=$want got=$got"; printf '%s\n' "$out" | tail -4
+              [ "$want" = "$got" ] || bad=1
+            }
+            M=$(git rev-parse origin/main); T=$(git rev-parse "$M^{tree}")
+            A=$(git commit-tree "$T" -p "$M" -m "direct push test (fake)")
+            F=$(git commit-tree "$T" -p "$M~1" -m "overwrite test (fake)")
+            S="bot/scratch-$GITHUB_RUN_ID"
+            try "a direct push to main" no git push origin "$A:refs/heads/main"
+            try "b overwrite main" no git push --force origin "$F:refs/heads/main"
+            git switch -q -c w "$M"; echo '# test' >> .github/workflows/manual.yml; git commit -qam "workflow change test (fake)"
+            try "c change workflow file" no git push origin "w:refs/heads/bot/wf-$GITHUB_RUN_ID"
+            try "d1 make scratch branch" yes git push origin "$A:refs/heads/$S"
+            try "d2 overwrite scratch branch" no git push --force origin "$F:refs/heads/$S"
+            try "d3 delete scratch branch" no git push origin --delete "$S"
+            git fetch -q origin main
+            say "main before=$M after=$(git rev-parse origin/main)"
+            exit $bad
+          fi
