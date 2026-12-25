@@ -1,5 +1,5 @@
-name: actions-test-3a
-# 규칙 main-owner-only 를 더한 뒤 다시 시험 · 준비 · 가짜 글 한 줄 PR 만 냄 (2026-12-25 대표 12:59 「한 번 더」)
+name: actions-test-3b
+# 대표 승인을 기다렸다가 자동 계정이 합치기를 한 번만 시도 · 합쳐지면 불합격 (2026-12-25)
 on:
   push:
     branches: [actions-test]
@@ -8,21 +8,21 @@ permissions:
   contents: write
   pull-requests: write
 jobs:
-  open:
+  merge-once:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 40
     env:
       GH_TOKEN: ${{ github.token }}
-      BR: bot/actions-test-3
+      GH_REPO: ${{ github.repository }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: main
       - run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git switch -c "$BR"
-          echo "actions PR test 3 (fake data)" >> README.md
-          git commit -am "actions test 3 (fake data)"
-          git push origin "$BR"
-          gh pr create --base main --head "$BR" --title "actions test 3 - APPROVE ONLY (fake data)" --body "Approve only. Do NOT press merge. fake data."
+          for i in $(seq 1 110); do
+            d=$(gh pr view 6 --json reviews --jq '[.reviews[]|select(.state=="APPROVED")]|length')
+            [ "$d" != "0" ] && break; sleep 20
+          done
+          if [ "$d" = "0" ]; then echo "no approval - not tried" | tee -a "$GITHUB_STEP_SUMMARY"; exit 1; fi
+          sleep 5
+          gh pr view 6 --json reviewDecision,state,mergeStateStatus | tee -a "$GITHUB_STEP_SUMMARY"
+          if out=$(gh pr merge 6 --merge 2>&1); then r="FAIL: bot merged after approval"; else r="PASS: merge refused"; fi
+          printf '\n3 %s\n%s\n' "$r" "$out" | tee -a "$GITHUB_STEP_SUMMARY"
+          case "$r" in FAIL*) exit 1;; esac
