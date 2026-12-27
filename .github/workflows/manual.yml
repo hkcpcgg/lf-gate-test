@@ -19,7 +19,7 @@ jobs:
           ref: main
           fetch-depth: 0
       - run: |
-          set -uo pipefail
+          set +e -uo pipefail
           say() { printf '%s\n' "$*" | tee -a "$GITHUB_STEP_SUMMARY"; }
           curl -sSfL "$TOOL" -o /tmp/intake.py && echo "$SUM  /tmp/intake.py" | sha256sum -c - || { say "tool differs"; exit 1; }
           git config user.name "github-actions[bot]"
@@ -34,7 +34,7 @@ jobs:
           cp /tmp/body.md /tmp/body1.md
           r=0; [ "$(git show "$BR:site/index.html" | grep -c A판)" = 1 ] && git cat-file -e "$BR:site/new.txt" && ! git cat-file -e "$BR:site/css/a.css" 2>/dev/null && r=1; chk "2 content right, newer main kept" $r
           if [ -n "$(git ls-remote origin "refs/heads/$BR")" ]; then say "ALREADY: $BR"; else git push -q origin "$BR" || bad=1; fi
-          r=0; [ "$(git ls-remote origin "refs/heads/$BR" | cut -f1)" = "$(git rev-parse "$BR")" ] && r=1; chk "3 pushed to bot/ only" $r
+          r=0; git fetch -q origin "refs/heads/$BR" && [ "$(git rev-parse "FETCH_HEAD^{tree}")" = "$(git rev-parse "$BR^{tree}")" ] && r=1; chk "3 pushed to bot/ only" $r
           git branch -qD "$BR"; run "$SRC"; r=0; [ "$OUT" = "$BR" ] && r=1; chk "4 same name when run again" $r
           git clone -q --mirror "$SRC" /tmp/w.git
           no() { git -C /tmp/w.git update-ref refs/heads/submit "refs/heads/$2"; run /tmp/w.git; r=0; [ $RC = 1 ] && has "REFUSED" && has "$3" && r=1; chk "$1" $r; }
