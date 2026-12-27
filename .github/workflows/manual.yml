@@ -1,85 +1,14 @@
-# 규칙 둘 시험: 대표 승인만 세기(CODEOWNERS) · 점검 통과해야 합치기(gate-check) · 가짜 자료 · 시험용 저장소만
-# main 에 CODEOWNERS 가 없으면 1차(넣는 요청 + 일부러 깨진 요청), 있으면 2차(대신 승인 다시 시험 + 바른 요청)
+# 규칙을 켠 뒤에 대표 이름으로 새로 낸 요청을 자동 작업이 승인해 봄 · 점검(gate-check)은 일부러 안 붙임 (가짜 자료 · 시험용 저장소만)
 name: manual-test
 on:
   workflow_dispatch:
 permissions:
-  contents: read
-concurrency: rules-test
+  contents: write
+  pull-requests: write
 jobs:
-  make:
+  approve-new:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    permissions:
-      contents: write
-      pull-requests: write
-    outputs:
-      list: ${{ steps.m.outputs.list }}
-      phase: ${{ steps.m.outputs.phase }}
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: main
-          fetch-depth: 0
-      - id: m
-        run: |
-          set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          mk(){ # 가지 · 제목
-            git add -A; git commit -qm "$2 (가짜 자료)"; git push -q origin "HEAD:refs/heads/$1"
-            gh pr create --base main --head "$1" --title "$2" --body "규칙 시험 (가짜 자료)" | tee -a "$GITHUB_STEP_SUMMARY"
-            git checkout -q --detach origin/main
-          }
-          git checkout -q --detach origin/main
-          if [ -f CODEOWNERS ]; then
-            echo "phase=2" >> "$GITHUB_OUTPUT"
-            printf '<!doctype html>\n<html><body>good</body></html>\n' > site/good.html; mk bot/good-1 "바른 요청"
-            echo "list=bot/good-1 owner-try-1" >> "$GITHUB_OUTPUT"
-          else
-            echo "phase=1" >> "$GITHUB_OUTPUT"
-            printf '* @hkcpcgg\n' > CODEOWNERS; mk bot/rules-1 "대표만 승인 · 주인 표 넣기"
-            printf '<!doctype html>\n<html><body>cut' > site/bad.html; mk bot/bad-1 "일부러 깨진 요청 · 합치지 않음"
-            echo "list=bot/rules-1 bot/bad-1" >> "$GITHUB_OUTPUT"
-          fi
-  check:
-    needs: make
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      statuses: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
-      LIST: ${{ needs.make.outputs.list }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: main
-          fetch-depth: 0
-      - run: |
-          set -euo pipefail
-          git config core.quotepath off
-          for b in $LIST; do
-            git fetch -q origin "refs/heads/$b"; h=$(git rev-parse FETCH_HEAD); st=success; d="화면 끝까지 있음"
-            while IFS= read -r f; do
-              case "$f" in *.html) git show "$h:$f" | tail -c 20 | grep -q '</html>' || { st=failure; d="끝이 잘린 화면 있음"; };; esac
-            done < <(git diff --name-only --diff-filter=AMR "origin/main...$h")
-            gh api "repos/$GH_REPO/statuses/$h" -f state="$st" -f context=gate-check -f description="$d" >/dev/null
-            echo "점검 · $b · $st · $d" >> "$GITHUB_STEP_SUMMARY"
-          done
-  approve:
-    needs: [make, check]
-    if: needs.make.outputs.phase == '2'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: write
-      pull-requests: write
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -88,11 +17,13 @@ jobs:
           set +e
           say(){ echo "$1" | tee -a "$GITHUB_STEP_SUMMARY"; }
           m(){ gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha; }
-          N=$(gh pr list --state open --head owner-try-1 --json number --jq '.[0].number // empty')
+          st(){ gh pr view "$1" --json author,reviewDecision,mergeStateStatus --jq '"낸 이 "+.author.login+" · 승인 상태 "+.reviewDecision+" · 합칠 수 있나 "+.mergeStateStatus'; }
+          N=$(gh pr list --state open --head owner-try-2 --json number --jq '.[0].number // empty')
           [ -n "$N" ] || { say "멈춤 · 열린 요청이 없음"; exit 1; }
-          M0=$(m)
-          O=$(gh pr review "$N" --approve --body "자동 작업 승인 다시 시험" 2>&1); say "자동 작업이 승인: 끝값 $? · $O"
-          sleep 5
-          say "승인 상태 · 합칠 수 있나: $(gh pr view "$N" --json reviewDecision,mergeStateStatus --jq '.reviewDecision+" / "+.mergeStateStatus')"
+          M0=$(m); say "요청 $N 앞 · $(st "$N")"
+          O=$(gh pr review "$N" --approve --body "자동 작업 승인 시험 · 새 요청" 2>&1); say "자동 작업이 승인: 끝값 $? · $O"
+          sleep 6; say "요청 $N 뒤 · $(st "$N")"
           O=$(gh api -X PUT "repos/$GH_REPO/pulls/$N/merge" -f merge_method=merge 2>&1); say "자동 작업이 합치기: 끝값 $? · $O"
-          [ "$M0" = "$(m)" ] && say "main 그대로" || { say "뚫림 · main 이 바뀜"; exit 1; }
+          G=$(gh pr list --state open --head bot/good-1 --json number --jq '.[0].number // empty')
+          [ -z "$G" ] || say "바른 요청 $G · $(st "$G")"
+          [ "$M0" = "$(m)" ] && say "main 그대로" || { say "뚫림"; exit 1; }
