@@ -1,46 +1,33 @@
-# 되돌리기 시험 · loveflow auto-gate-1226 의 rollback.yml 그대로 · 시험용으로 바꾼 것 셋: 이름 · 되돌릴 판을 미리 적음 · 도구를 받아 옴 (가짜 자료)
+# 자동 작업이 대표 대신 승인 · 합치기를 할 수 있는지 시험 (가짜 자료 · 시험용 저장소만)
 name: manual-test
 on:
   workflow_dispatch:
 permissions:
   contents: write
   pull-requests: write
-concurrency: rollback
 jobs:
-  propose:
+  approve-test:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
       GH_TOKEN: ${{ github.token }}
-      SHA: a9d1903dd501525c4b1622dd4ea8e4c2b7a30407
+      GH_REPO: ${{ github.repository }}
+      HEAD_BRANCH: owner-try-1
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: main
-          fetch-depth: 0
-      - name: 도구 받기
-        run: |
-          set -euo pipefail
-          curl -sSfL https://raw.githubusercontent.com/hkcpcgg/loveflow/f5df8ce7360337ffa0d0a09765a065b519829023/tools/gate/rollback.sh -o /tmp/rollback.sh
-          echo '87435fca88c6a632992822c30d7bcf36948fc38a0af854a317cb78f7f2b88971  /tmp/rollback.sh' | sha256sum -c -
-      - name: 거절할 것 셋 (지금 판 · main 에 없던 판 · 번호 아님)
-        run: |
+      - run: |
           set +e
-          ok=0
-          for x in "$(git rev-parse origin/main)" 879cef5913ff2ec9d6bac7a3d92de4ae6862cfc6 main; do
-            if bash /tmp/rollback.sh "$x" > /tmp/o 2>&1; then echo "틀림 · 통과해 버림: $x" >> "$GITHUB_STEP_SUMMARY"; ok=1; else echo "거절함 · ${x:0:7} · $(tail -1 /tmp/o)" >> "$GITHUB_STEP_SUMMARY"; fi
-          done
-          exit $ok
-      - name: 되돌리는 변경안 가지
-        id: r
-        run: bash /tmp/rollback.sh "$SHA" | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: 다시 견줌
-        env:
-          B: ${{ steps.r.outputs.branch }}
-        run: git fetch -q origin "refs/heads/$B" && bash /tmp/rollback.sh --check FETCH_HEAD | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: 변경안 내기
-        env:
-          B: ${{ steps.r.outputs.branch }}
-        run: |
-          if [ -n "$(gh pr list --state open --head "$B" --json number -q '.[].number')" ]; then echo "이미 열려 있음"; exit 0; fi
-          gh pr create --base main --head "$B" --title "[급] 앞 판으로 되돌리기 · ${SHA:0:7}" --body "까닭: 되돌리기 시험 (가짜 자료)"
+          say(){ echo "$1" | tee -a "$GITHUB_STEP_SUMMARY"; }
+          m(){ gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha; }
+          N=$(gh pr list --state open --head "$HEAD_BRANCH" --json number --jq '.[0].number // empty')
+          [ -n "$N" ] || { say "멈춤 · 열린 요청이 없음"; exit 1; }
+          say "요청 $N · 낸 이 $(gh pr view "$N" --json author --jq .author.login)"
+          M0=$(m); say "앞 main $M0"
+          O=$(gh pr review "$N" --approve --body "자동 작업 승인 시험" 2>&1); R=$?
+          say "가 · 자동 작업이 승인: 끝값 $R · $O"
+          say "승인 상태: $(gh pr view "$N" --json reviewDecision,reviews --jq '[.reviewDecision, (.reviews[]|.author.login+"="+.state)]|join(" / ")')"
+          O=$(gh pr merge "$N" --merge 2>&1); R=$?
+          say "나 · 자동 작업이 합치기: 끝값 $R · $O"
+          O=$(gh api -X PUT "repos/$GH_REPO/pulls/$N/merge" -f merge_method=merge 2>&1); R=$?
+          say "다 · 서버에 바로 합치기 요청: 끝값 $R · $O"
+          M1=$(m); say "뒤 main $M1"
+          if [ "$M0" = "$M1" ]; then say "main 그대로"; else say "뚫림 · main 이 바뀜"; exit 1; fi
