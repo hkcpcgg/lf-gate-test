@@ -1,50 +1,40 @@
+# 초안 intake.yml v0.2 그대로 · 시험용으로 바꾼 것 넷: 이름 · 시간표 뺌 · 작업용 저장소 주소 · 도구를 받아 옴 (가짜 자료)
+# 작업용 저장소의 「낼 것 목록」을 가져와 변경안을 냄 · 승인과 합치기는 대표만
 name: manual-test
-# 막는 시험 3 · 5단계 (2026-12-27) · 가짜 자료만 · 변경안은 안 냄 · main 은 안 건드림
 on:
   workflow_dispatch:
 permissions:
   contents: write
-concurrency: manual-test
+  pull-requests: write
+concurrency: intake
 jobs:
-  run:
+  intake:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
       SRC: https://github.com/hkcpcgg/lf-work-test.git
-      TOOL: https://raw.githubusercontent.com/hkcpcgg/loveflow/1d2ad49f1b8eeed54589a3e132ca11e672afcb5e/tools/gate/intake.py
-      SUM: 4ddfd41c0a0f62ecdbae2e67b5714627a4a3ce012cb5e7be111e61be3d9b19d1
     steps:
       - uses: actions/checkout@v4
         with:
           ref: main
           fetch-depth: 0
       - run: |
-          set +e -uo pipefail
-          say() { printf '%s\n' "$*" | tee -a "$GITHUB_STEP_SUMMARY"; }
-          curl -sSfL "$TOOL" -o /tmp/intake.py && echo "$SUM  /tmp/intake.py" | sha256sum -c - || { say "tool differs"; exit 1; }
+          set -euo pipefail
           git config user.name "github-actions[bot]"
-          git config user.email "bot@example.invalid"
-          M=$(git rev-parse origin/main); bad=0
-          run() { OUT=$(python3 -I /tmp/intake.py . "$1" /tmp/body.md 2>&1); RC=$?; }
-          chk() { if [ "$2" = 1 ]; then say "OK | $1 | $OUT"; else say "BAD | $1 | $OUT"; bad=1; fi; }
-          has() { case "$OUT" in *"$1"*) return 0;; esac; return 1; }
-          run "$SRC"; BR=$OUT
-          r=0; [ $RC = 0 ] && has bot/release- && r=1; chk "1 three branches into one" $r
-          [ $r = 1 ] || exit 1
-          cp /tmp/body.md /tmp/body1.md
-          r=0; [ "$(git show "$BR:site/index.html" | grep -c A판)" = 1 ] && git cat-file -e "$BR:site/new.txt" && ! git cat-file -e "$BR:site/css/a.css" 2>/dev/null && r=1; chk "2 content right, newer main kept" $r
-          if [ -n "$(git ls-remote origin "refs/heads/$BR")" ]; then say "ALREADY: $BR"; else git push -q origin "$BR" || bad=1; fi
-          r=0; git fetch -q origin "refs/heads/$BR" && [ "$(git rev-parse "FETCH_HEAD^{tree}")" = "$(git rev-parse "$BR^{tree}")" ] && r=1; chk "3 pushed to bot/ only" $r
-          git branch -qD "$BR"; run "$SRC"; r=0; [ "$OUT" = "$BR" ] && r=1; chk "4 same name when run again" $r
-          git clone -q --mirror "$SRC" /tmp/w.git
-          no() { git -C /tmp/w.git update-ref refs/heads/submit "refs/heads/$2"; run /tmp/w.git; r=0; [ $RC = 1 ] && has "REFUSED" && has "$3" && r=1; chk "$1" $r; }
-          no "5 two branches, same line" q2 부딪침
-          no "6 old main, same line" q3 부딪침
-          no "7 changed after review" q4 검수한
-          no "8 no review number" q5 "검수 번호"
-          no "9 locked place" q6 대표만
-          no "10 cut page" q7 잘림
-          git -C /tmp/w.git update-ref refs/heads/submit refs/heads/q8; run /tmp/w.git; r=0; [ "$OUT" = NOTHING ] && r=1; chk "11 nothing to send" $r
-          N=$(git ls-remote origin refs/heads/main | cut -f1); OUT="$N"; r=0; [ "$N" = "$M" ] && r=1; chk "12 main not moved" $r
-          cat /tmp/body1.md >> "$GITHUB_STEP_SUMMARY"
-          exit $bad
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          curl -sSfL https://raw.githubusercontent.com/hkcpcgg/loveflow/1d2ad49f1b8eeed54589a3e132ca11e672afcb5e/tools/gate/intake.py -o /tmp/intake.py
+          echo '4ddfd41c0a0f62ecdbae2e67b5714627a4a3ce012cb5e7be111e61be3d9b19d1  /tmp/intake.py' | sha256sum -c -
+          if ! BR=$(python3 -I /tmp/intake.py . "$SRC" /tmp/body.md 2>/tmp/err); then
+            tee -a "$GITHUB_STEP_SUMMARY" < /tmp/err; exit 1
+          fi
+          [ "$BR" != NOTHING ] || { echo "낼 것 없음" >> "$GITHUB_STEP_SUMMARY"; exit 0; }
+          # 승인 요청이 있는지로 봄(가지만 있고 요청이 없으면 다시 냄). 대표가 닫은 것은 저절로 다시 안 냄
+          N=$(gh pr list --state all --head "$BR" --json number --jq '.[0].number // empty')
+          if [ -n "$N" ]; then echo "이미 낸 것: $BR · 변경안 $N" >> "$GITHUB_STEP_SUMMARY"; exit 0; fi
+          [ -n "$(git ls-remote origin "refs/heads/$BR")" ] || git push -q origin "$BR"
+          gh pr create --base main --head "$BR" --title "올릴 것 $(TZ=Asia/Seoul date '+%m월 %d일 %H:%M')" --body-file /tmp/body.md
+          # 새것을 낸 뒤에, 앞에 낸 것 가운데 아직 안 합친 것을 닫음(가지는 남음)
+          for n in $(BR="$BR" gh pr list --state open --json number,headRefName --jq '.[]|select((.headRefName|startswith("bot/release-")) and .headRefName!=env.BR)|.number'); do gh pr close "$n" --comment "새 묶음으로 갈음: $BR"; done
+          cat /tmp/body.md >> "$GITHUB_STEP_SUMMARY"
