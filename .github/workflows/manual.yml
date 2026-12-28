@@ -1,157 +1,68 @@
-# 자동 작업 셋(명함 · 방 소개 · 방 카드)을 GitHub 에서 실제로 돌리는 시험 · 가짜 자료 · 시험용 저장소만 · main 에는 자동 작업이 쓰지 않음
-# main 에 tools/gate 가 없으면 준비(대표가 합칠 요청 하나), 있으면 셋을 한꺼번에 돌리고 내보냄
+# 시험 · 닫은 요청이 다시 안 나는지 · 되돌리기 요청에 점검이 붙는지 · 거짓 되돌리기를 거르는지 · 가짜 자료 · 시험용 저장소만 · main 에는 안 씀
 name: manual-test
 on:
   workflow_dispatch:
 permissions: { contents: read }
 concurrency: auto-test
 env:
-  RAW: https://raw.githubusercontent.com/hkcpcgg/uriyagi/f6983b7ee668f77be5ad58a7ca039dc88da63971/tools/gate
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+  LF: https://raw.githubusercontent.com/hkcpcgg/loveflow
 jobs:
-  look:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs: { phase: "${{ steps.p.outputs.phase }}", round: "${{ steps.p.outputs.round }}", main: "${{ steps.p.outputs.main }}" }
-    steps:
-      - uses: actions/checkout@v4
-        with: { ref: main, fetch-depth: 0, persist-credentials: false }
-      - id: p
-        run: |
-          set -euo pipefail
-          echo "main=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-          if [ -f tools/gate/compose.py ]; then echo phase=run; else echo phase=prepare; fi >> "$GITHUB_OUTPUT"
-          r=1; if git rev-parse -q --verify origin/auto-pages >/dev/null; then r=2; git cat-file -e origin/auto-pages:card/C-9003/index.html 2>/dev/null && r=3; fi
-          echo "round=$r" >> "$GITHUB_OUTPUT"
-
-  prepare:
-    needs: look
-    if: needs.look.outputs.phase == 'prepare'
+  again:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     permissions: { contents: write, pull-requests: write }
-    env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
     steps:
       - uses: actions/checkout@v4
         with: { ref: main, fetch-depth: 0 }
       - run: |
           set -euo pipefail
+          say(){ echo "$1" | tee -a "$GITHUB_STEP_SUMMARY"; }
           git config user.name "github-actions[bot]"; git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          mkdir -p tools/gate
-          curl -sSfL "$RAW/save_auto.sh" -o tools/gate/save_auto.sh; curl -sSfL "$RAW/compose.py" -o tools/gate/compose.py
-          printf '%s  %s\n' d67635086c5c6fa73275cc288e63fde9a2c50a02ab247e1658c5104642e3e130 tools/gate/save_auto.sh 835bec00b7a7a479519cf9cd0a75b5494f3b74a570f4553365006a74d9dcc07c tools/gate/compose.py | sha256sum -c -
-          cat > tools/gate/rules.json <<'J'
-          { "allow": [
-            {"path": "card/C-\\d{4,6}/index\\.html", "mark": ["<!DOCTYPE html>\n<!-- card-pages 자동 · build_cards.py -->"]},
-            {"path": "room/C-\\d{4,6}/index\\.html", "own": true},
-            {"path": "sitemap(-home)?\\.xml", "own": true},
-            {"path": "r/C-\\d{2,6}/index\\.html", "mark": ["<!DOCTYPE html>\n<!-- ★ 사랑흐름 우리 이야기 · 방 미리보기 카드 · tools/rooms.py 가 만든 파일"]} ],
-            "script_from": ["404.html"], "script_from_main_auto": true, "min_keep": 0.5 }
-          J
-          cat > tools/fake.py <<'P'
-          # 가짜 낱장을 지음 · fake.py <card|room|rooms|base> <번째>
-          import os, shutil, sys
-          job, n = sys.argv[1], int(sys.argv[2])
-          H = {'card': '<!DOCTYPE html>\n<!-- card-pages 자동 · build_cards.py -->\n', 'room': '<!DOCTYPE html>\n', 'r': '<!DOCTYPE html>\n<!-- ★ 사랑흐름 우리 이야기 · 방 미리보기 카드 · tools/rooms.py 가 만든 파일 -->\n'}
-          def put(kind, no, extra=''):
-              os.makedirs(f'{kind}/{no}', exist_ok=True)
-              open(f'{kind}/{no}/index.html', 'w', encoding='utf-8').write(H[kind] + f'<html><head><meta charset="utf-8"><title>fake {no}</title></head><body>fake {kind} {no}{extra}</body></html>\n')
-          def smap(p, kind): open(p, 'w').write('<urlset>' + ''.join(f'<url><loc>https://example.invalid/{kind}/{d}/</loc></url>' for d in sorted(os.listdir(kind))) + '</urlset>\n')
-          if job == 'base':
-              for k in ('card', 'room', 'r'):
-                  for i in (9001, 9002): put(k, f'C-{i}')
-              smap('sitemap-home.xml', 'card'); smap('sitemap.xml', 'room')
-              open('index.html', 'w', encoding='utf-8').write('<!doctype html>\n<html><head><meta charset="utf-8"><title>fake home</title></head><body>fake home</body></html>\n')
-              open('404.html', 'w', encoding='utf-8').write('<!doctype html>\n<html><head><meta charset="utf-8"></head><body>404<script>var ok=1</script></body></html>\n')
-          if job == 'card':
-              put('card', 'C-9001', '<script>steal(1)</script>' if n == 2 else '')   # 2번째: 처음 보는 명령을 일부러 넣음
-              if n >= 1: put('card', 'C-9010')          # 새 명함
-              if n >= 2: put('card', 'C-9003')          # 새 명함
-              smap('sitemap-home.xml', 'card')
-              open('index.html', 'w').write('hacked'); open('CODEOWNERS', 'w').write('* @nobody\n')   # 자기 자리 밖을 일부러 바꿈
-          if job == 'room':
-              put('room', 'C-9010')
-              if n >= 2: shutil.rmtree('room/C-9002', ignore_errors=True)   # 닫은 방
-              smap('sitemap.xml', 'room')
-          if job == 'rooms':
-              put('r', 'C-9010')
-              if n >= 2: shutil.rmtree('r/C-9002', ignore_errors=True)
-          P
-          python3 tools/fake.py base 0
-          git add -A; git commit -qm "자동 작업 시험 준비 (가짜 자료)"
-          B="bot/release-auto-$(git rev-parse --short=10 'HEAD^{tree}')"
-          git push -q origin "HEAD:refs/heads/$B"
-          gh pr create --base main --head "$B" --title "자동 작업 시험 준비 · 대표가 합칠 것" --body "가짜 낱장과 합치는 도구 (시험용 저장소만)" | tee -a "$GITHUB_STEP_SUMMARY"
+          curl -sSfL "$LF/ab783b0d12098f2946ca9d9893e8dd6ae9ebf7ea/tools/gate/intake.py" -o /tmp/intake.py; echo "4ddfd41c0a0f62ecdbae2e67b5714627a4a3ce012cb5e7be111e61be3d9b19d1  /tmp/intake.py" | sha256sum -c -
+          one(){  # 초안 intake.yml 과 같은 차례(앞 묶음 닫기만 뺌)
+            BR=$(python3 -I /tmp/intake.py . https://github.com/hkcpcgg/lf-work-test.git /tmp/body.md 2>/tmp/err) || { say "거절 · $(cat /tmp/err)"; exit 1; }
+            N=$(gh pr list --state all --head "$BR" --json number --jq '.[0].number // empty')
+            if [ -n "$N" ]; then say "$1 · 이미 낸 것 $BR · 요청 $N · 새로 안 냄"; return; fi
+            [ -n "$(git ls-remote origin "refs/heads/$BR")" ] || git push -q origin "$BR"
+            say "$1 · 냄 · $(gh pr create --base main --head "$BR" --title "다시 안 나는지 시험 (가짜 자료)" --body-file /tmp/body.md)"
+          }
+          one "첫 번째"
+          gh pr close "$BR" --comment "닫은 뒤 다시 나는지 봄"
+          one "닫은 뒤 두 번째"
+          one "세 번째"
+          a=$(gh pr list --state all --head "$BR" --json number --jq length); o=$(gh pr list --state open --head "$BR" --json number --jq length)
+          if [ "$a/$o" = "1/0" ]; then say "된다 · 닫은 요청이 다시 안 남"; else say "안 된다 · 모두 $a · 열림 $o"; exit 1; fi
 
-  gate-check:   # 점검은 자동 작업이 낸 묶음 · 되돌리기 요청에만 붙임
-    needs: [look, prepare]
-    if: needs.look.outputs.phase == 'prepare'
+  rollback:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions: { contents: read, statuses: write, pull-requests: read }
-    env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
+    timeout-minutes: 8
+    permissions: { contents: write, pull-requests: write, statuses: write }
     steps:
       - uses: actions/checkout@v4
-        with: { ref: main, fetch-depth: 0, persist-credentials: false }
+        with: { ref: main, fetch-depth: 0 }
       - run: |
           set -euo pipefail
-          git config core.quotepath off
+          say(){ echo "$1" | tee -a "$GITHUB_STEP_SUMMARY"; }
+          curl -sSfL "$LF/f5df8ce7360337ffa0d0a09765a065b519829023/tools/gate/rollback.sh" -o /tmp/rollback.sh; echo "87435fca88c6a632992822c30d7bcf36948fc38a0af854a317cb78f7f2b88971  /tmp/rollback.sh" | sha256sum -c -
+          M=$(git rev-parse origin/main)
+          say "$(bash /tmp/rollback.sh 247600e570ef02a21b6529d85c62bb2ac62675f4 | tail -1)"
+          B="bot/rollback-247600e570-${M:0:10}"
+          [ -n "$(gh pr list --state all --head "$B" --json number --jq '.[0].number // empty')" ] || gh pr create --base main --head "$B" --title "되돌리기 시험 (가짜 자료)" --body "247600e 판으로"
+          # 거짓 되돌리기: 글만 되돌리기이고 내용은 다름
+          git config user.name "github-actions[bot]"; git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          F="bot/rollback-fake-${GITHUB_RUN_ID}"
+          git switch -qc fake origin/main; echo fake > fake.txt; git add fake.txt
+          git commit -qm "되돌리기" -m "되돌릴 판: 247600e570ef02a21b6529d85c62bb2ac62675f4"; git push -q origin "HEAD:refs/heads/$F"
+          gh pr create --base main --head "$F" --title "거짓 되돌리기 (가짜 자료)" --body "점검이 걸러야 함"
+          # 점검: 묶음 · 되돌리기 요청 가운데 자동 작업이 낸 것에만 붙임
           gh pr list --state open --base main --json number,headRefName,headRefOid,author,isCrossRepository --jq '.[]|[.number,.headRefName,.headRefOid,.author.login,.author.is_bot,.isCrossRepository]|@tsv' > /tmp/l
           while IFS=$'\t' read -r n b h who bot fork; do
-            if [[ ! "$b" =~ ^bot/(release|rollback)- ]] || [ "$bot" != true ] || [ "$fork" != false ]; then echo "안 붙임 · 요청 $n · $b · 낸 이 $who" >> "$GITHUB_STEP_SUMMARY"; continue; fi
-            git fetch -q origin "$h"; st=success; d="화면 끝까지 있음 · 자동 작업 파일 안 바꿈"
-            while IFS= read -r f; do
-              case "$f" in .github/*) st=failure; d="자동 작업 파일을 바꿈";; *.html) git show "$h:$f" | tail -c 20 | grep -q '</html>' || { st=failure; d="끝이 잘린 화면"; };; esac
-            done < <(git diff --name-only --diff-filter=AMR "origin/main...$h")
-            gh api "repos/$GH_REPO/statuses/$h" -f state="$st" -f context=gate-check -f description="$d" >/dev/null
-            echo "붙임 · 요청 $n · $b · $st · $d" >> "$GITHUB_STEP_SUMMARY"
+            if [[ ! "$b" =~ ^bot/rollback- ]] || [ "$bot" != true ] || [ "$fork" != false ]; then say "안 붙임 · 요청 $n · $b · 낸 이 $who"; continue; fi
+            git fetch -q origin "$h"
+            if d=$(bash /tmp/rollback.sh --check "$h" 2>&1 | tail -1); then st=success; else st=failure; fi
+            gh api "repos/$GH_REPO/statuses/$h" -f state="$st" -f context=gate-check -f description="${d:0:120}" >/dev/null
+            say "붙임 · 요청 $n · $b · $st · $d"
           done < /tmp/l
-
-  auto:
-    needs: look
-    if: needs.look.outputs.phase == 'run'
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { job: card, own: "card sitemap-home.xml" }
-          - { job: room, own: "room sitemap.xml" }
-          - { job: rooms, own: "r" }
-    runs-on: ubuntu-latest
-    timeout-minutes: 8
-    permissions: { contents: write }
-    steps:
-      - uses: actions/checkout@v4
-        with: { ref: main }
-      - run: |
-          git config user.name "github-actions[bot]"; git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          bash tools/gate/save_auto.sh start tools/gate/rules.json
-      - run: python3 tools/fake.py ${{ matrix.job }} ${{ needs.look.outputs.round }}
-      - run: |
-          set -o pipefail
-          echo "${{ matrix.job }} · $(bash tools/gate/save_auto.sh save tools/gate/rules.json "시험 ${{ matrix.job }} ${{ needs.look.outputs.round }}번째" ${{ matrix.own }} | tail -1)" | tee -a "$GITHUB_STEP_SUMMARY"
-  publish:
-    needs: [look, auto]
-    permissions: { contents: read, pages: write, id-token: write }
-    uses: ./.github/workflows/publish.yml
-  see:
-    needs: [look, publish]
-    runs-on: ubuntu-latest
-    timeout-minutes: 8
-    permissions: { contents: read }
-    env: { R: "${{ needs.look.outputs.round }}", M: "${{ needs.look.outputs.main }}", U: "https://hkcpcgg.github.io/lf-gate-test" }
-    steps:
-      - run: |
-          set -u; ng=0; sleep 25
-          g(){ curl -s -o /tmp/o -w '%{http_code}' "$U/$1?t=$(date +%s%N)"; }
-          t(){ if [ "$2" = "$3" ]; then echo "된다 · $1"; else echo "안 된다 · $1 (바란 $2 · 나온 $3)"; ng=1; fi >> "$GITHUB_STEP_SUMMARY"; }
-          echo "$R번째" >> "$GITHUB_STEP_SUMMARY"
-          t "새 명함 · 새 방 · 새 방 카드가 나옴" "200 200 200" "$(g card/C-9010/) $(g room/C-9010/) $(g r/C-9010/)"
-          g "" >/dev/null; t "첫 화면은 main 것 그대로" 1 "$(grep -c 'fake home' /tmp/o)"
-          g card/C-9001/ >/dev/null; t "처음 보는 명령이 든 장은 안 나감" 0 "$(grep -c steal /tmp/o)"
-          if [ "$R" -ge 2 ]; then
-            t "뒤에 지은 새 명함도 나옴" 200 "$(g card/C-9003/)"
-            t "닫은 방 · 방 카드는 사라짐" "404 404" "$(g room/C-9002/) $(g r/C-9002/)"
-            t "안 닫은 방은 그대로" "200 200" "$(g room/C-9001/) $(g r/C-9001/)"
-          fi
-          t "main 은 안 바뀜" "$M" "$(git ls-remote "https://github.com/${{ github.repository }}" refs/heads/main | cut -f1)"
-          exit $ng
+          [ "$(git ls-remote origin refs/heads/main | cut -f1)" = "$M" ] && say "main 그대로"
