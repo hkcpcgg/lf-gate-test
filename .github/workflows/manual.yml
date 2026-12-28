@@ -1,26 +1,40 @@
-# 시험 · 대표가 닫으신 목록이 다시 안 나는지(본판이 바뀌어도 같은 목록 지문) · 가짜 자료 · 시험용 저장소만 · main 에는 안 씀
+# 시험 · 실제용 점검(check.sh)이 바른 것에만 통과를 붙이는지 · 가짜 자료 · 시험용 저장소만 · main 에는 안 씀
 name: manual-test
 on:
   workflow_dispatch:
-permissions: { contents: write, pull-requests: write, issues: read, statuses: write }
+permissions: { contents: read }
 concurrency: auto-test
+env:
+  GH_REPO: ${{ github.repository }}
+  SRC: https://github.com/hkcpcgg/lf-work-test.git
+  RAW: https://raw.githubusercontent.com/hkcpcgg/loveflow/9f2441f378c10677c0988570a2bcae10f09103b9/tools/gate
+  SUMS: 9b19390f30a19a1ce7a32ecf774c3c2a5281be4e1911cf31ae36dd9617239cda /tmp/t/intake.sh 7bcc3dfd0637c126ec4c193e24bcca0a04a88bd35ca5bff9a4a0118b5eb8e4b7 /tmp/t/intake.py 87435fca88c6a632992822c30d7bcf36948fc38a0af854a317cb78f7f2b88971 /tmp/t/rollback.sh 955b1c003d56726e07188e7670af3aeda5d029732f5b27ec586a0e2dcd9c8105 /tmp/t/check.sh 
 jobs:
   intake:
     runs-on: ubuntu-latest
     timeout-minutes: 8
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
-      SRC: https://github.com/hkcpcgg/lf-work-test.git
-      RAW: https://raw.githubusercontent.com/hkcpcgg/loveflow/7297b03dc59303008bee12d465bcd307ed6f0bfb/tools/gate
+    permissions: { contents: write, pull-requests: write, issues: read }
     steps:
       - uses: actions/checkout@v4
         with: { ref: main, fetch-depth: 0 }
-      - run: |
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
           set -euo pipefail
-          mkdir /tmp/t; for f in intake.sh intake.py; do curl -sSfL "$RAW/$f" -o /tmp/t/$f; done
-          printf '%s  %s\n' 9b19390f30a19a1ce7a32ecf774c3c2a5281be4e1911cf31ae36dd9617239cda /tmp/t/intake.sh 7bcc3dfd0637c126ec4c193e24bcca0a04a88bd35ca5bff9a4a0118b5eb8e4b7 /tmp/t/intake.py | sha256sum -c -
-          M=$(git rev-parse origin/main)
-          echo "첫 번째" >> "$GITHUB_STEP_SUMMARY"; bash /tmp/t/intake.sh
-          echo "두 번째" >> "$GITHUB_STEP_SUMMARY"; bash /tmp/t/intake.sh
-          [ "$(git ls-remote origin refs/heads/main | cut -f1)" = "$M" ] && echo "main 그대로" >> "$GITHUB_STEP_SUMMARY"
+          mkdir /tmp/t; for f in intake.sh intake.py rollback.sh check.sh; do curl -sSfL "$RAW/$f" -o /tmp/t/$f; done
+          printf '%s  %s\n' $SUMS | sha256sum -c -
+          bash /tmp/t/intake.sh
+  check:
+    needs: intake
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions: { contents: read, pull-requests: read, statuses: write }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: main, fetch-depth: 0, persist-credentials: false }
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          set -euo pipefail
+          mkdir /tmp/t; for f in intake.sh intake.py rollback.sh check.sh; do curl -sSfL "$RAW/$f" -o /tmp/t/$f; done
+          printf '%s  %s\n' $SUMS | sha256sum -c -
+          bash /tmp/t/check.sh
+          [ "$(git ls-remote origin refs/heads/main | cut -f1)" = "$(git rev-parse origin/main)" ] && echo "main 그대로" >> "$GITHUB_STEP_SUMMARY"
