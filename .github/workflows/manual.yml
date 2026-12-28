@@ -1,26 +1,18 @@
-# 시험 · 대표가 닫으신 목록이 다시 안 나는지(본판이 바뀌어도 같은 목록 지문) · 가짜 자료 · 시험용 저장소만 · main 에는 안 씀
+# 시험 · 올리는 방식을 GitHub Actions로 바꾼 뒤 단추로 바로 올리고, 사이트가 끊기는지 봄 · 가짜 자료 · 시험용 저장소만
 name: manual-test
 on:
   workflow_dispatch:
-permissions: { contents: write, pull-requests: write, issues: read, statuses: write }
+permissions: { contents: read, pages: write, id-token: write }
 concurrency: auto-test
 jobs:
-  intake:
+  pages:
     runs-on: ubuntu-latest
     timeout-minutes: 8
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
-      SRC: https://github.com/hkcpcgg/lf-work-test.git
-      RAW: https://raw.githubusercontent.com/hkcpcgg/loveflow/ad295aa0227ac7ea3da6ca67382a047556496478/tools/gate
+    environment: github-pages
     steps:
-      - uses: actions/checkout@v4
-        with: { ref: main, fetch-depth: 0 }
       - run: |
-          set -euo pipefail
-          mkdir /tmp/t; for f in intake.sh intake.py; do curl -sSfL "$RAW/$f" -o /tmp/t/$f; done
-          printf '%s  %s\n' ed4d6cc1dcd76308ddf0e4e5225748eef4f2a43bf4789b0684d88fbf522bc5dc /tmp/t/intake.sh 7bcc3dfd0637c126ec4c193e24bcca0a04a88bd35ca5bff9a4a0118b5eb8e4b7 /tmp/t/intake.py | sha256sum -c -
-          M=$(git rev-parse origin/main)
-          echo "첫 번째" >> "$GITHUB_STEP_SUMMARY"; bash /tmp/t/intake.sh
-          echo "두 번째" >> "$GITHUB_STEP_SUMMARY"; bash /tmp/t/intake.sh
-          [ "$(git ls-remote origin refs/heads/main | cut -f1)" = "$M" ] && echo "main 그대로" >> "$GITHUB_STEP_SUMMARY"
+          mkdir -p site
+          printf '<!doctype html>\n<html><head><meta charset="utf-8"><title>fake home 2</title></head><body>fake home 2 %s</body></html>\n' "$(date -u +%H:%M:%S)" > site/index.html
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: site }
+      - uses: actions/deploy-pages@v4
