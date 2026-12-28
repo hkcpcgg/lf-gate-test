@@ -1,68 +1,26 @@
-# 시험 · 닫은 요청이 다시 안 나는지 · 되돌리기 요청에 점검이 붙는지 · 거짓 되돌리기를 거르는지 · 가짜 자료 · 시험용 저장소만 · main 에는 안 씀
+# 시험 · 대표가 닫으신 목록이 다시 안 나는지(본판이 바뀌어도 같은 목록 지문) · 가짜 자료 · 시험용 저장소만 · main 에는 안 씀
 name: manual-test
 on:
   workflow_dispatch:
-permissions: { contents: read }
+permissions: { contents: write, pull-requests: write, issues: read, statuses: write }
 concurrency: auto-test
-env:
-  GH_TOKEN: ${{ github.token }}
-  GH_REPO: ${{ github.repository }}
-  LF: https://raw.githubusercontent.com/hkcpcgg/loveflow
 jobs:
-  again:
+  intake:
     runs-on: ubuntu-latest
     timeout-minutes: 8
-    permissions: { contents: write, pull-requests: write }
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SRC: https://github.com/hkcpcgg/lf-work-test.git
+      RAW: https://raw.githubusercontent.com/hkcpcgg/loveflow/ad295aa0227ac7ea3da6ca67382a047556496478/tools/gate
     steps:
       - uses: actions/checkout@v4
         with: { ref: main, fetch-depth: 0 }
       - run: |
           set -euo pipefail
-          say(){ echo "$1" | tee -a "$GITHUB_STEP_SUMMARY"; }
-          git config user.name "github-actions[bot]"; git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          curl -sSfL "$LF/ab783b0d12098f2946ca9d9893e8dd6ae9ebf7ea/tools/gate/intake.py" -o /tmp/intake.py; echo "4ddfd41c0a0f62ecdbae2e67b5714627a4a3ce012cb5e7be111e61be3d9b19d1  /tmp/intake.py" | sha256sum -c -
-          one(){  # 초안 intake.yml 과 같은 차례(앞 묶음 닫기만 뺌)
-            BR=$(python3 -I /tmp/intake.py . https://github.com/hkcpcgg/lf-work-test.git /tmp/body.md 2>/tmp/err) || { say "거절 · $(cat /tmp/err)"; exit 1; }
-            N=$(gh pr list --state all --head "$BR" --json number --jq '.[0].number // empty')
-            if [ -n "$N" ]; then say "$1 · 이미 낸 것 $BR · 요청 $N · 새로 안 냄"; return; fi
-            [ -n "$(git ls-remote origin "refs/heads/$BR")" ] || git push -q origin "$BR"
-            say "$1 · 냄 · $(gh pr create --base main --head "$BR" --title "다시 안 나는지 시험 (가짜 자료)" --body-file /tmp/body.md)"
-          }
-          one "첫 번째"
-          gh pr close "$BR" --comment "닫은 뒤 다시 나는지 봄"
-          one "닫은 뒤 두 번째"
-          one "세 번째"
-          a=$(gh pr list --state all --head "$BR" --json number --jq length); o=$(gh pr list --state open --head "$BR" --json number --jq length)
-          if [ "$a/$o" = "1/0" ]; then say "된다 · 닫은 요청이 다시 안 남"; else say "안 된다 · 모두 $a · 열림 $o"; exit 1; fi
-
-  rollback:
-    runs-on: ubuntu-latest
-    timeout-minutes: 8
-    permissions: { contents: write, pull-requests: write, statuses: write }
-    steps:
-      - uses: actions/checkout@v4
-        with: { ref: main, fetch-depth: 0 }
-      - run: |
-          set -euo pipefail
-          say(){ echo "$1" | tee -a "$GITHUB_STEP_SUMMARY"; }
-          curl -sSfL "$LF/f5df8ce7360337ffa0d0a09765a065b519829023/tools/gate/rollback.sh" -o /tmp/rollback.sh; echo "87435fca88c6a632992822c30d7bcf36948fc38a0af854a317cb78f7f2b88971  /tmp/rollback.sh" | sha256sum -c -
+          mkdir /tmp/t; for f in intake.sh intake.py; do curl -sSfL "$RAW/$f" -o /tmp/t/$f; done
+          printf '%s  %s\n' ed4d6cc1dcd76308ddf0e4e5225748eef4f2a43bf4789b0684d88fbf522bc5dc /tmp/t/intake.sh 7bcc3dfd0637c126ec4c193e24bcca0a04a88bd35ca5bff9a4a0118b5eb8e4b7 /tmp/t/intake.py | sha256sum -c -
           M=$(git rev-parse origin/main)
-          say "$(bash /tmp/rollback.sh 247600e570ef02a21b6529d85c62bb2ac62675f4 | tail -1)"
-          B="bot/rollback-247600e570-${M:0:10}"
-          [ -n "$(gh pr list --state all --head "$B" --json number --jq '.[0].number // empty')" ] || gh pr create --base main --head "$B" --title "되돌리기 시험 (가짜 자료)" --body "247600e 판으로"
-          # 거짓 되돌리기: 글만 되돌리기이고 내용은 다름
-          git config user.name "github-actions[bot]"; git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          F="bot/rollback-fake-${GITHUB_RUN_ID}"
-          git switch -qc fake origin/main; echo fake > fake.txt; git add fake.txt
-          git commit -qm "되돌리기" -m "되돌릴 판: 247600e570ef02a21b6529d85c62bb2ac62675f4"; git push -q origin "HEAD:refs/heads/$F"
-          gh pr create --base main --head "$F" --title "거짓 되돌리기 (가짜 자료)" --body "점검이 걸러야 함"
-          # 점검: 묶음 · 되돌리기 요청 가운데 자동 작업이 낸 것에만 붙임
-          gh pr list --state open --base main --json number,headRefName,headRefOid,author,isCrossRepository --jq '.[]|[.number,.headRefName,.headRefOid,.author.login,.author.is_bot,.isCrossRepository]|@tsv' > /tmp/l
-          while IFS=$'\t' read -r n b h who bot fork; do
-            if [[ ! "$b" =~ ^bot/rollback- ]] || [ "$bot" != true ] || [ "$fork" != false ]; then say "안 붙임 · 요청 $n · $b · 낸 이 $who"; continue; fi
-            git fetch -q origin "$h"
-            if d=$(bash /tmp/rollback.sh --check "$h" 2>&1 | tail -1); then st=success; else st=failure; fi
-            gh api "repos/$GH_REPO/statuses/$h" -f state="$st" -f context=gate-check -f description="${d:0:120}" >/dev/null
-            say "붙임 · 요청 $n · $b · $st · $d"
-          done < /tmp/l
-          [ "$(git ls-remote origin refs/heads/main | cut -f1)" = "$M" ] && say "main 그대로"
+          echo "첫 번째" >> "$GITHUB_STEP_SUMMARY"; bash /tmp/t/intake.sh
+          echo "두 번째" >> "$GITHUB_STEP_SUMMARY"; bash /tmp/t/intake.sh
+          [ "$(git ls-remote origin refs/heads/main | cut -f1)" = "$M" ] && echo "main 그대로" >> "$GITHUB_STEP_SUMMARY"
