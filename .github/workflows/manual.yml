@@ -7,8 +7,8 @@ concurrency: auto-test
 env:
   GH_REPO: ${{ github.repository }}
   SRC: https://github.com/hkcpcgg/lf-work-test.git
-  RAW: https://raw.githubusercontent.com/hkcpcgg/loveflow/9f2441f378c10677c0988570a2bcae10f09103b9/tools/gate
-  SUMS: 9b19390f30a19a1ce7a32ecf774c3c2a5281be4e1911cf31ae36dd9617239cda /tmp/t/intake.sh 7bcc3dfd0637c126ec4c193e24bcca0a04a88bd35ca5bff9a4a0118b5eb8e4b7 /tmp/t/intake.py 87435fca88c6a632992822c30d7bcf36948fc38a0af854a317cb78f7f2b88971 /tmp/t/rollback.sh 955b1c003d56726e07188e7670af3aeda5d029732f5b27ec586a0e2dcd9c8105 /tmp/t/check.sh 
+  RAW: https://raw.githubusercontent.com/hkcpcgg/loveflow/fed3d90da326348e7e3efe33e048b25861d9f90b/tools/gate
+  SUMS: 9b19390f30a19a1ce7a32ecf774c3c2a5281be4e1911cf31ae36dd9617239cda /tmp/t/intake.sh 7bcc3dfd0637c126ec4c193e24bcca0a04a88bd35ca5bff9a4a0118b5eb8e4b7 /tmp/t/intake.py 87435fca88c6a632992822c30d7bcf36948fc38a0af854a317cb78f7f2b88971 /tmp/t/rollback.sh 4bed5974e844c80f230ce8f15eb25691db997c80cc7449a6307d0d6fabe625b6 /tmp/t/check.sh 
 jobs:
   intake:
     runs-on: ubuntu-latest
